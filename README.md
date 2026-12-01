@@ -59,11 +59,23 @@ In [Run_pipeline.R](Run_pipeline.R), set `run_config <- "config/my_run.yml"` and
 | `gp` | `gblup_reml`, `elastic_net`, `random_forest`, `xgboost` and `gaussian_rkhs`. Use `gp: []` for GWAS only. |
 | `gwas_candidates` | Maximum size of a follow-up shortlist based on agreement across the three GWAS methods. Omit this setting when using fewer than three GWAS methods. |
 | `assessment_fraction` | Fraction of lines held out for prediction assessment. The example holds out 25%. For a GWAS-only run, omit this setting, use `explain_learners: []` and set `validate_imputation: false`. |
+| `cv_folds` and `cv_pcs` | Optional within-panel prediction CV. Use the same `cv_folds` for all GP learners. The default is five PCs for automatic genotype stratification. Set `cv_pcs: 1` for PC1 or supply `genetic_stratum` in the sample metadata to use your own groups. |
+| `ancestry_sensitivity` | Add a second XGBoost SNP ranking after adjustment for five spline PCs. Requires `xgboost` and `assessment_fraction`. Use `ancestry_sensitivity: {max_candidates: 10}` to set the shortlist cap for each ranking. |
 | `explain_learners` | Which of the selected GP models to explain with SHAP. Use `[]` to skip SHAP. Choose `explain_grouping: coordinate` for fixed genomic windows or `explain_grouping: ld` to group nearby SNPs based on linkage disequilibrium in the training panel. |
 | `validate_imputation` | Mask known genotype calls in held-out lines to estimate imputation accuracy. |
 | `export_imputed` | Save the final imputed genotype matrix and its marker map. |
 
 Set `workers` and `memory_gib` at the top of `Run_pipeline.R` to control preprocessing. For a shorter first run on a large panel, select fewer learners or turn off SHAP. SHAP explains the fitted model's predictions. Use the GWAS tables for statistical association results.
+
+Enable CV and the ancestry comparison by adding these lines to your run YAML. Include `xgboost` among the GP learners and set `assessment_fraction` for the separate ancestry assessment split.
+
+```yaml
+cv_folds: 5
+cv_pcs: 5
+ancestry_sensitivity: {max_candidates: 10}
+```
+
+CV balances genetic groups across folds and fits preprocessing separately in each fold. The ancestry comparison keeps the raw XGBoost ranking as the primary output and uses a separate discovery fit on phenotypes adjusted for five PCs through natural cubic splines. The two rankings are saved before dosage tests use the assessment phenotypes. A marker that moves down after adjustment can still be a true signal if its allele frequency tracks ancestry.
 
 ## Find your results
 
@@ -75,6 +87,8 @@ Start with `trait_manifest.tsv` in the run folder. It lists the output directory
 | `GWAS/` | `GWAS_results.tsv` gives marker results by method. `GWAS_by_marker.tsv` puts the methods side by side. `GWAS_candidate_shortlist.tsv` is available when the shortlist is enabled. |
 | `GP/` | The final fitted models, preprocessing and learner settings. Keep the whole folder to predict new lines. |
 | `assessment/` | Held-out predictions and accuracy when assessment is enabled. |
+| `CV/` | Shared fold assignments, out-of-fold predictions, per-fold metrics and pooled metrics. |
+| `ml_ancestry/` | Raw and adjusted shortlists, a side-by-side rank table, and held-out dosage tests for both rankings. |
 | `explanations/` | Regional importance, local contributions and precision checks when SHAP is enabled. |
 | `imputed_final/` | `imputed_genotypes.rds` and its matching `markers.tsv` when export is enabled. |
 

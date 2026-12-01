@@ -23,7 +23,7 @@ breeding_assessment_split <- function(metadata, fraction, seed) {
     stop("Assessment metadata must give valid strata, fingerprint groups and eligibility for every line.")
   }
   stratum <- if (is.null(genetic)) x$source_group else paste(x$source_group, genetic, sep = " / ")
-  members <- split(seq_len(nrow(x)), groups)
+  members <- split(seq_len(nrow(x)), factor(groups, levels = sort(unique(groups), method = "radix")))
   group_strata <- vapply(members, function(i) stratum[i[1L]], character(1L))
   can_assess <- vapply(members, function(i) all(eligible[i]), logical(1L))
   levels <- sort(unique(group_strata), method = "radix")
@@ -155,8 +155,9 @@ breeding_run_trait <- function(reference, markers = NULL, phenotypes, trait, out
                                gp = character(), gwas = character(), sample_metadata = NULL,
                                config = "config/breeding_pipeline.yml", seed = 2026103062L,
                                gwas_candidates = NULL, input_memory_gib = 2, plots = TRUE, unit = "trait units",
-                               assessment_fraction = NULL, shared = NULL) {
+                               assessment_fraction = NULL, shared = NULL, cv_folds = NULL, cv_pcs = 5L) {
   breeding_check_trait_methods(gp, gwas, gwas_candidates, assessment_fraction, plots)
+  breeding_check_cv(cv_folds, cv_pcs, gp)
   if (!is.character(trait) || length(trait) != 1L || is.na(trait) || !nzchar(trait)) stop("Supply one trait name.")
   phenotypes <- breeding_input_phenotypes(phenotypes, trait)
   if (!is.data.frame(phenotypes) || !all(c("sample_id", "trait", "value") %in% names(phenotypes)) ||
@@ -176,6 +177,14 @@ breeding_run_trait <- function(reference, markers = NULL, phenotypes, trait, out
   if (is.character(config)) config <- yaml::read_yaml(gbs_project_path(config))
   breeding_check_config(config)
   if (length(gwas)) breeding_check_gwas_design(config, length(ids))
+  reference <- reference[ids, , drop = FALSE]
+  cv_design <- if (!is.null(cv_folds)) breeding_cv_registry(reference, markers, metadata, cv_folds, cv_pcs, config, seed)
+  if (!is.null(cv_design) && !is.null(assessment_fraction)) {
+    m <- cv_design$registry[match(metadata$sample_id, cv_design$registry$sample_id), , drop = FALSE]
+    metadata$genetic_stratum <- m$genetic_stratum
+    metadata$fingerprint_group <- m$fingerprint_group
+    registry <- breeding_assessment_split(metadata, assessment_fraction, seed)
+  }
   output_path <- gbs_project_path(output, must_exist = FALSE)
   if (!dir.create(output_path, recursive = TRUE, showWarnings = FALSE)) {
     stop("Choose a new trait output folder.")
@@ -183,7 +192,7 @@ breeding_run_trait <- function(reference, markers = NULL, phenotypes, trait, out
   selection <- list(trait = trait, gp = gp, gwas = gwas, matched_phenotyped_lines = length(ids),
     genotype_lines_without_selected_trait = nrow(reference) - length(ids),
     observed_trait_lines_without_genotype = panel$n_observed - length(ids),
-    cross_validation_performed = FALSE, assessment_fraction = assessment_fraction, seed = seed)
+    cross_validation_performed = !is.null(cv_design), assessment_fraction = assessment_fraction, seed = seed)
   if (!is.null(gwas_candidates)) selection$gwas_candidates <- gwas_candidates
   if (!is.null(imported)) {
     selection$genotype_import <- c(imported$provenance, list(excluded_markers = nrow(imported$exclusions)))
@@ -194,7 +203,6 @@ breeding_run_trait <- function(reference, markers = NULL, phenotypes, trait, out
     }
   }
   gbs_parallel_atomic(selection, file.path(output, "trait_selection.rds"))
-  reference <- reference[ids, , drop = FALSE]
   recorder <- function(partition) {
     if (is.null(shared$timing_file)) return(NULL)
     breeding_timing_recorder(shared$timing_file, trait, partition)
@@ -203,6 +211,10 @@ breeding_run_trait <- function(reference, markers = NULL, phenotypes, trait, out
   assessment <- if (!is.null(registry)) breeding_timed_step(assessment_timing, "assessment_total",
     breeding_run_assessment(reference, markers, observed, metadata, registry, gp, config, seed,
       file.path(output, "assessment"), trait, unit, plots, shared, timing = assessment_timing))
+  cv_timing <- recorder("cross_validation")
+  cv <- if (!is.null(cv_design)) breeding_timed_step(cv_timing, "cv_total",
+    breeding_run_cv(reference, markers, observed, metadata, cv_design, gp, config, seed,
+      file.path(output, "CV"), trait, unit, shared, cv_timing))
   gp_file <- gwas_file <- NULL
   if (length(gp)) {
     gp_output <- file.path(output, "GP")
@@ -223,6 +235,7 @@ breeding_run_trait <- function(reference, markers = NULL, phenotypes, trait, out
     gwas_file <- file.path(gwas_output, "GWAS_results.tsv")
   }
   receipt <- c(selection, list(status = "complete", model_file = gp_file, gwas_file = gwas_file, assessment = assessment))
+  if (!is.null(cv)) receipt$cv <- cv
   if (!is.null(gwas_candidates)) receipt$candidate_shortlist_file <- association$candidate_shortlist_file
   if (length(gwas) && isTRUE(plots)) receipt$plot_report <- association$plot_report
   gbs_parallel_atomic(receipt, file.path(output, "trait_completion.rds"))
@@ -242,8 +255,9 @@ breeding_run_traits <- function(reference, markers = NULL, phenotypes, output, t
                                 gp = character(), gwas = character(), sample_metadata = NULL,
                                 config = "config/breeding_pipeline.yml", seed = 2026103062L,
                                 gwas_candidates = NULL, input_memory_gib = 2, plots = TRUE, unit = "trait units",
-                                assessment_fraction = NULL) {
+                                assessment_fraction = NULL, cv_folds = NULL, cv_pcs = 5L) {
   breeding_check_trait_methods(gp, gwas, gwas_candidates, assessment_fraction, plots)
+  breeding_check_cv(cv_folds, cv_pcs, gp)
   table <- breeding_input_trait_table(phenotypes, traits)
   traits <- table$traits
   if (!is.character(unit) || anyNA(unit) || any(!nzchar(unit)) ||
@@ -289,12 +303,14 @@ breeding_run_traits <- function(reference, markers = NULL, phenotypes, output, t
     data.table::fwrite(imported$exclusions, file.path(output, "genotype_import_exclusions.tsv"), sep = "\t")
   }
   gbs_parallel_atomic(list(genotype_import = imported$provenance, input_lines = nrow(reference), input_markers = ncol(reference),
-    config = config, seed = seed, assessment_fraction = assessment_fraction), file.path(output, "multi_trait_request.rds"))
+    config = config, seed = seed, assessment_fraction = assessment_fraction, cv_folds = cv_folds,
+    cv_pcs = if (!is.null(cv_folds)) cv_pcs), file.path(output, "multi_trait_request.rds"))
   receipts <- setNames(lapply(seq_along(traits), function(i) {
     cat(sprintf("Trait %d/%d: %s\n", i, length(traits), traits[i]))
     breeding_timed_step(breeding_timing_recorder(timing_file, traits[i], "trait"), "trait_total",
       breeding_run_trait(reference, markers, table$phenotypes, traits[i], folders[i], gp, gwas, sample_metadata,
-        config, seed, gwas_candidates, plots = plots, unit = units[[i]], assessment_fraction = assessment_fraction, shared = shared))
+        config, seed, gwas_candidates, plots = plots, unit = units[[i]], assessment_fraction = assessment_fraction,
+        shared = shared, cv_folds = cv_folds, cv_pcs = cv_pcs))
   }), traits)
   usage_file <- file.path(output, "preprocessing_usage.tsv")
   data.table::fwrite(do.call(rbind, unname(shared$usage)), usage_file, sep = "\t")
@@ -369,6 +385,10 @@ breeding_trait_parameters <- function(trait_output, receipt) {
   if (!length(receipt$model_file)) return(NULL)
   directories <- c(final = file.path(trait_output, "GP"))
   if (!is.null(receipt$assessment)) directories <- c(directories, assessment = file.path(trait_output, "assessment", "GP"))
+  if (!is.null(receipt$cv)) {
+    cv_stages <- sprintf("fold_%02d", seq_len(receipt$cv$folds))
+    directories <- c(directories, setNames(file.path(trait_output, "CV", cv_stages, "GP"), paste0("cv_", cv_stages)))
+  }
   do.call(rbind, lapply(names(directories), function(stage) {
     model_dir <- directories[[stage]]
     file <- gbs_project_path(file.path(model_dir, "hyperparameters.tsv"), must_exist = FALSE)

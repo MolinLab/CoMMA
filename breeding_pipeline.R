@@ -8,7 +8,8 @@ local({
   for (path in c("R/breeding_interpretation.R", "R/breeding_group_shapley.R",
                  "R/breeding_coordinate_shapley.R", "R/breeding_ld_shapley.R", "R/breeding_gwas_shortlist.R", "R/breeding_input.R",
                  "R/breeding_chromosome_plot.R", "R/breeding_report.R", "R/breeding_release.R",
-                 "R/breeding_xgb_precision.R", "R/breeding_conditional_followup.R")) {
+                 "R/breeding_xgb_precision.R", "R/breeding_conditional_followup.R",
+                 "R/breeding_ml_confirmation.R", "R/breeding_interactions.R", "R/breeding_cv.R")) {
     sys.source(file.path(root, path), envir = backend)
   }
   run <- function(fun, arguments) {
@@ -55,6 +56,9 @@ local({
   }, envir = destination)
   assign("run_breeding_gwas", function(...) run(backend$breeding_run_release_gwas, list(...)), envir = destination)
   assign("run_breeding_conditional_followup", function(...) run(backend$breeding_run_conditional_followup, list(...)), envir = destination)
+  assign("nominate_breeding_ml_candidates", function(...) run(backend$breeding_nominate_ml_candidates, list(...)), envir = destination)
+  assign("confirm_breeding_ml_candidates", function(...) run(backend$breeding_confirm_ml_candidates, list(...)), envir = destination)
+  assign("run_breeding_interactions", function(...) run(backend$breeding_run_interactions, list(...)), envir = destination)
   assign("diagnose_breeding_conditional_support", function(...) run(backend$breeding_diagnose_conditional_support, list(...)), envir = destination)
   assign("prepare_breeding_conditional_inputs", function(...) run(backend$breeding_prepare_conditional_inputs, list(...)), envir = destination)
   assign("export_breeding_imputed", function(...) run(backend$breeding_export_imputed, list(...)), envir = destination)
