@@ -55,9 +55,9 @@ In [Run_pipeline.R](Run_pipeline.R), set `run_config <- "config/my_run.yml"` and
 
 | Setting | What it controls |
 | --- | --- |
-| `gwas` | `MLM`, `FarmCPU` and `BLINK`. Use `gwas: []` to run prediction only. |
+| `gwas` | Use `gwas: all` for GLM, MLM, CMLM, ECMLM, SUPER, MLMM, FarmCPU and BLINK. Select individual methods with a list like `gwas: [GLM, MLM, MLMM]`. Use `gwas: []` for prediction only. |
 | `gp` | `gblup_reml`, `elastic_net`, `random_forest`, `xgboost` and `gaussian_rkhs`. Use `gp: []` for GWAS only. |
-| `gwas_candidates` | Maximum size of a follow-up shortlist based on agreement across the three GWAS methods. Omit this setting when using fewer than three GWAS methods. |
+| `gwas_candidates` | Maximum size of the follow-up shortlist based on MLM, FarmCPU and BLINK. It works with `gwas: all`. Omit this setting if your list leaves out any of those three methods. |
 | `assessment_fraction` | Fraction of lines held out for prediction assessment. The example holds out 25%. For a GWAS-only run, omit this setting, use `explain_learners: []` and set `validate_imputation: false`. |
 | `cv_folds` and `cv_pcs` | Optional within-panel prediction CV. Use the same `cv_folds` for all GP learners. The default is five PCs for automatic genotype stratification. Set `cv_pcs: 1` for PC1 or supply `genetic_stratum` in the sample metadata to use your own groups. |
 | `ancestry_sensitivity` | Add a second XGBoost SNP ranking after adjustment for five spline PCs. Requires `xgboost` and `assessment_fraction`. Use `ancestry_sensitivity: {max_candidates: 10}` to set the shortlist cap for each ranking. |
@@ -66,6 +66,8 @@ In [Run_pipeline.R](Run_pipeline.R), set `run_config <- "config/my_run.yml"` and
 | `export_imputed` | Save the final imputed genotype matrix and its marker map. |
 
 Set `workers` and `memory_gib` at the top of `Run_pipeline.R` to control preprocessing. For a shorter first run on a large panel, select fewer learners or turn off SHAP. SHAP explains the fitted model's predictions. Use the GWAS tables for statistical association results.
+
+Each selected GAPIT model appears in the combined GWAS tables and in the Manhattan and QQ figures. When you select more than three methods, the GWAS figures are split across `01_GWAS.png`, `01_GWAS_02.png` and subsequent pages. ECMLM uses the GAPIT manual's expanded CMLM compression search. CMLM, ECMLM and SUPER can take longer on large panels. [GAPIT manual](https://www.zzlab.net/GAPIT/gapit_help_document.pdf#page=39)
 
 Enable CV and the ancestry comparison by adding these lines to your run YAML. Include `xgboost` among the GP learners and set `assessment_fraction` for the separate ancestry assessment split.
 

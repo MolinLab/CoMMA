@@ -6,7 +6,7 @@ breeding_check_gwas_candidates <- function(max_candidates, models) {
       max_candidates < 1 || max_candidates != floor(max_candidates)) {
     stop("Set gwas_candidates to a positive whole number, such as 10.", call. = FALSE)
   }
-  if (anyDuplicated(toupper(models)) || !setequal(toupper(models), toupper(breeding_gwas_shortlist_methods))) {
+  if (anyDuplicated(toupper(models)) || !all(toupper(breeding_gwas_shortlist_methods) %in% toupper(models))) {
     stop("A candidate shortlist requires MLM, FarmCPU and BLINK in the same GWAS run.", call. = FALSE)
   }
 }

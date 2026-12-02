@@ -197,9 +197,16 @@ breeding_plot_gwas <- function(scans, summary, genome, output, trait) {
         x = expression(Expected~-log[10](italic(P))), y = expression(Observed~-log[10](italic(P))))
     list(manhattan, qq)
   })
-  breeding_plot_save(output, "01_GWAS", unlist(panels, recursive = FALSE), 2L, 12, 1.5 + 2.7 * length(methods),
-                     paste("Genome-wide association for", trait), "Manhattan plots, QQ plots and genomic inflation",
-                     "Orange points pass Bonferroni. Up to three SNPs with the smallest significant p-values are labelled in each scan.", c(3.2, 1.2))
+  pages <- split(panels, ceiling(seq_along(panels) / 3L))
+  vapply(seq_along(pages), function(i) {
+    page <- pages[[i]]
+    file <- if (i == 1L) "01_GWAS" else sprintf("01_GWAS_%02d", i)
+    title <- "Manhattan plots, QQ plots and genomic inflation"
+    if (length(pages) > 1L) title <- sprintf("%s | Page %d of %d", title, i, length(pages))
+    breeding_plot_save(output, file, unlist(page, recursive = FALSE), 2L, 12, 1.5 + 2.7 * length(page),
+      paste("Genome-wide association for", trait), title,
+      "Orange points pass Bonferroni. Up to three SNPs with the smallest significant p-values are labelled in each scan.", c(3.2, 1.2))
+  }, character(1L))
 }
 
 breeding_plot_pca <- function(evidence, output, trait) {

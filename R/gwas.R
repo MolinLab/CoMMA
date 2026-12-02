@@ -206,6 +206,21 @@ gapit_backend_status <- function(minimum_version = "4.1.0") {
   )
 }
 
+gapit_gwas_models <- function() c("GLM", "MLM", "CMLM", "ECMLM", "SUPER", "MLMM", "FarmCPU", "BLINK")
+
+resolve_gapit_gwas_models <- function(models) {
+  if (!length(models)) return(character())
+  supported <- gapit_gwas_models()
+  if (!is.character(models) || anyNA(models)) stop("Supply GAPIT method names or 'all'.", call. = FALSE)
+  keys <- toupper(models)
+  if (identical(keys, "ALL")) return(supported)
+  index <- match(keys, toupper(supported))
+  if (anyNA(index) || anyDuplicated(index)) {
+    stop("Select unique GAPIT methods from ", paste(supported, collapse = ", "), " or use 'all' by itself.", call. = FALSE)
+  }
+  supported[index]
+}
+
 neutralize_external_command_calls <- function(expression) {
   lines <- deparse(expression, width.cutoff = 500L)
   external <- grepl(
@@ -345,12 +360,8 @@ run_gapit_models <- function(
     output_directory = file.path("results", "models", "gapit"),
     engine = NULL) {
   validate_gapit_numeric_inputs(inputs)
-  canonical <- c(MLM = "MLM", FARMCPU = "FarmCPU", BLINK = "BLINK")
-  keys <- toupper(as.character(models))
-  if (!length(keys) || any(!keys %in% names(canonical))) {
-    stop("GAPIT models must be selected from MLM, FarmCPU, and BLINK.", call. = FALSE)
-  }
-  models <- unname(canonical[keys])
+  models <- resolve_gapit_gwas_models(models)
+  if (!length(models)) stop("Select at least one GAPIT method.", call. = FALSE)
   status <- gapit_backend_status(minimum_version)
   injected <- !is.null(engine)
   if (!injected) {
@@ -372,17 +383,20 @@ run_gapit_models <- function(
 
   result_rows <- list()
   summary_rows <- list()
+  # GAPIT documents enriched compression as CMLM with an expanded kinship grid.
+  ecmlm_settings <- list(kinship.cluster = c("average", "complete", "ward.D"), kinship.group = c("Mean", "Max"))
   for (index in seq_along(models)) {
     model <- models[[index]]
     recorded_warnings <- character()
     elapsed <- system.time({
-      execute_engine <- function() engine(
+      execute_engine <- function() {
+        arguments <- list(
           Y = inputs$Y,
           GD = inputs$GD,
           GM = inputs$GM,
-          KI = if (model == "MLM") inputs$KI else NULL,
+          KI = if (model %in% c("MLM", "CMLM", "ECMLM", "MLMM")) inputs$KI else NULL,
           CV = inputs$CV,
-          model = model,
+          model = if (model == "ECMLM") "CMLM" else model,
           PCA.total = 0,
           file.output = FALSE,
           Multiple_analysis = FALSE,
@@ -392,14 +406,15 @@ run_gapit_models <- function(
           Inter.Plot = FALSE,
           Random.model = FALSE
         )
-      fit <- withCallingHandlers(
-        if (injected) execute_engine() else
-          with_gapit_external_command_guard(execute_engine()),
+        if (model == "ECMLM") arguments <- c(arguments, ecmlm_settings)
+        do.call(engine, arguments)
+      }
+      fit <- tryCatch(withCallingHandlers(
+        if (injected) execute_engine() else with_gapit_external_command_guard(execute_engine()),
         warning = function(condition) {
           recorded_warnings <<- c(recorded_warnings, conditionMessage(condition))
           invokeRestart("muffleWarning")
-        }
-      )
+        }), error = function(condition) stop("GAPIT ", model, " failed: ", conditionMessage(condition), call. = FALSE))
     })[["elapsed"]]
     raw <- if (is.list(fit) && !is.null(fit$GWAS)) fit$GWAS else fit
     normalized <- normalize_gwas_results(
@@ -408,6 +423,7 @@ run_gapit_models <- function(
       model,
       if (injected) "injected_test_double" else paste0("GAPIT_", status$version[[1L]])
     )
+    if (!any(is.finite(normalized$p_value))) stop("GAPIT ", model, " returned no finite p-values.", call. = FALSE)
     diagnostic <- add_gwas_diagnostics(normalized, alpha, fdr)
     diagnostic$results$trait <- inputs$trait
     diagnostic$results$selected_n_pcs <- inputs$audit$selected_n_pcs[[1L]]
@@ -438,7 +454,8 @@ run_gapit_models <- function(
       injected_test_double = injected,
       external_commands_neutralized = !injected,
       exact_pc_count_supplied_as_external_CV = TRUE,
-      GAPIT_internal_PCA_disabled = TRUE
+      GAPIT_internal_PCA_disabled = TRUE,
+      enriched_cmlm = if ("ECMLM" %in% models) ecmlm_settings
     )
   )
 }

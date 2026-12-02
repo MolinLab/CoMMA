@@ -46,9 +46,11 @@ if (phase == "core") {
   if (!all(c("genetic_stratum", "fingerprint_group", "assessment_eligible") %in% names(panel))) {
     stop("Use the full TKW v2 input, which records the genetic strata and lines reserved for assessment.")
   }
+  config <- yaml::read_yaml("config/breeding_cimmyt_tkw.yml")
+  shortlist <- if ("gwas_candidates" %in% names(config$GWAS)) config$GWAS$gwas_candidates else 10L
   result <- run_breeding_trait(reference, phenotypes = phenotypes, trait = "TKW", output = output,
-    gp = learners, gwas = c("MLM", "FarmCPU", "BLINK"), sample_metadata = metadata,
-    config = "config/breeding_cimmyt_tkw.yml", gwas_candidates = 10L, input_memory_gib = 8,
+    gp = learners, gwas = unlist(config$GWAS$models, use.names = FALSE), sample_metadata = metadata,
+    config = config, gwas_candidates = shortlist, input_memory_gib = 8,
     assessment_fraction = .25, unit = "g")
   cat("Completed TKW core. Registered holdout lines:", length(result$assessment$assessment_ids), "\n")
 } else if (phase %in% c("explain", "imputation")) {

@@ -8,6 +8,7 @@ traits: [EarHT]
 unit: trait units
 # sample_metadata: input/sample_metadata.tsv
 gp: [gblup_reml, elastic_net, random_forest, xgboost, gaussian_rkhs]
+# Set gwas: all for GLM, MLM, CMLM, ECMLM, SUPER, MLMM, FarmCPU and BLINK.
 gwas: [MLM, FarmCPU, BLINK]
 gwas_candidates: 10
 assessment_fraction: 0.25

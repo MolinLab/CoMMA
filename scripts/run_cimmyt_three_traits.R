@@ -15,7 +15,7 @@ units <- c(TKW = "g", grain_protein = "%", irrigated_yield = "t/ha")
 source("breeding_pipeline.R")
 
 if (phase == "core") {
-  config <- if (length(args) == 4L) args[4L] else "config/breeding_cimmyt_tkw.yml"
+  config_file <- if (length(args) == 4L) args[4L] else "config/breeding_cimmyt_tkw.yml"
   if (!requireNamespace("GAPIT", quietly = TRUE) ||
       utils::compareVersion(as.character(utils::packageVersion("GAPIT")), "4.1.0") < 0L) {
     stop("Load the pinned GAPIT library before starting the three-trait core run.")
@@ -24,9 +24,11 @@ if (phase == "core") {
   if (!all(c("genetic_stratum", "fingerprint_group", "assessment_eligible") %in% names(panel))) {
     stop("Use the three-trait CIMMYT input with its saved cohort and genotype-group metadata.")
   }
+  config <- yaml::read_yaml(config_file)
+  shortlist <- if ("gwas_candidates" %in% names(config$GWAS)) config$GWAS$gwas_candidates else 10L
   result <- run_breeding_traits(reference, phenotypes = phenotypes, traits = names(units), output = output,
-    gp = learners, gwas = c("MLM", "FarmCPU", "BLINK"), sample_metadata = metadata,
-    config = config, gwas_candidates = 10L, input_memory_gib = 8,
+    gp = learners, gwas = unlist(config$GWAS$models, use.names = FALSE), sample_metadata = metadata,
+    config = config, gwas_candidates = shortlist, input_memory_gib = 8,
     assessment_fraction = .25, unit = units)
   cat("Completed core batch. Timing:", result$timing_file, "\n")
 } else {

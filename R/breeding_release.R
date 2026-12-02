@@ -80,6 +80,7 @@ breeding_run_assessment <- function(reference, markers, observed, metadata, regi
 breeding_run_release_gwas <- function(model, phenotype, sample_metadata, trait, output, n_pcs = 2L,
                                       include_source_group = TRUE, models = c("MLM", "FarmCPU", "BLINK"),
                                       gwas_candidates = NULL, plots = TRUE, unit = "trait units", timing = NULL) {
+  models <- resolve_gapit_gwas_models(models)
   if (isTRUE(plots)) breeding_plot_requirements()
   breeding_check_gwas_candidates(gwas_candidates, models)
   if (is.character(model)) model <- readRDS(gbs_project_path(model))
@@ -116,7 +117,6 @@ breeding_run_release_gwas <- function(model, phenotype, sample_metadata, trait, 
 breeding_check_trait_methods <- function(gp, gwas, gwas_candidates, assessment_fraction, plots) {
   breeding_release_choices(gp, c("gblup_reml", "elastic_net", "random_forest",
     "xgboost", "gaussian_rkhs"), "GP learners")
-  breeding_release_choices(gwas, c("MLM", "FarmCPU", "BLINK"), "GWAS methods")
   if (!length(c(gp, gwas))) stop("Select at least one GP learner or GWAS method.")
   breeding_check_gwas_candidates(gwas_candidates, gwas)
   if (length(gp)) breeding_learner_status(gp)
@@ -156,6 +156,7 @@ breeding_run_trait <- function(reference, markers = NULL, phenotypes, trait, out
                                config = "config/breeding_pipeline.yml", seed = 2026103062L,
                                gwas_candidates = NULL, input_memory_gib = 2, plots = TRUE, unit = "trait units",
                                assessment_fraction = NULL, shared = NULL, cv_folds = NULL, cv_pcs = 5L) {
+  gwas <- resolve_gapit_gwas_models(gwas)
   breeding_check_trait_methods(gp, gwas, gwas_candidates, assessment_fraction, plots)
   breeding_check_cv(cv_folds, cv_pcs, gp)
   if (!is.character(trait) || length(trait) != 1L || is.na(trait) || !nzchar(trait)) stop("Supply one trait name.")
@@ -256,6 +257,7 @@ breeding_run_traits <- function(reference, markers = NULL, phenotypes, output, t
                                 config = "config/breeding_pipeline.yml", seed = 2026103062L,
                                 gwas_candidates = NULL, input_memory_gib = 2, plots = TRUE, unit = "trait units",
                                 assessment_fraction = NULL, cv_folds = NULL, cv_pcs = 5L) {
+  gwas <- resolve_gapit_gwas_models(gwas)
   breeding_check_trait_methods(gp, gwas, gwas_candidates, assessment_fraction, plots)
   breeding_check_cv(cv_folds, cv_pcs, gp)
   table <- breeding_input_trait_table(phenotypes, traits)

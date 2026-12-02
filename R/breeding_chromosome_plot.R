@@ -10,10 +10,12 @@ breeding_plot_chromosomes <- function(markers, hits, windows, methods, learners,
   chr <- if (all(wheat)) chr[order(substr(chr, 2L, 2L), chr)] else chr[order(numeric_chr, chr)]
   show <- if (nrow(hits)) chr[chr %in% hits$chromosome] else chr[chr %in% windows$chromosome]
   show <- c(intersect(focus, show), setdiff(show, focus))
-  pages <- split(show, ceiling(seq_along(show) / 4L))
+  per_page <- if (length(methods) > 3L && length(c(methods, learners)) > 8L) 3L else 4L
+  pages <- split(show, ceiling(seq_along(show) / per_page))
   if (!length(pages)) stop("No plotted signal matches the chromosome map.")
   keys <- c(methods, learners)
-  abbreviations <- c(MLM = "MLM", FarmCPU = "FC", BLINK = "BL", gblup_reml = "GB",
+  abbreviations <- c(GLM = "GLM", MLM = "MLM", CMLM = "CM", ECMLM = "EC", SUPER = "SP", MLMM = "MLMM",
+                     FarmCPU = "FC", BLINK = "BL", gblup_reml = "GB",
                      elastic_net = "EN", random_forest = "RF", xgboost = "XG", gaussian_rkhs = "RK")
   left <- seq_along(methods) - length(methods) - 1L
   right <- seq_along(learners)
@@ -150,7 +152,8 @@ breeding_plot_chromosomes <- function(markers, hits, windows, methods, learners,
       grid::grid.segments(.721, .083, .747, .083, gp = grid::gpar(col = shared_mint, lwd = 1.7, lty = "dashed"))
       label(paste("Same", shap_unit, "across learners"), .757, .083, ink)
     }
-    full <- c(MLM = "MLM", FarmCPU = "FarmCPU", BLINK = "BLINK", gblup_reml = "GBLUP", elastic_net = "Elastic Net",
+    full <- c(GLM = "GLM", MLM = "MLM", CMLM = "CMLM", ECMLM = "ECMLM", SUPER = "SUPER", MLMM = "MLMM",
+              FarmCPU = "FarmCPU", BLINK = "BLINK", gblup_reml = "GBLUP", elastic_net = "Elastic Net",
               random_forest = "Random Forest", xgboost = "XGBoost", gaussian_rkhs = "Gaussian RKHS")
     abbreviations_key <- ifelse(abbreviations[keys] == full[keys], full[keys], paste(abbreviations[keys], full[keys]))
     label(paste(abbreviations_key, collapse = "   |   "), .036, .046, muted, 9)
