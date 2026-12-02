@@ -65,9 +65,11 @@ In [Run_pipeline.R](Run_pipeline.R), set `run_config <- "config/my_run.yml"` and
 | `validate_imputation` | Mask known genotype calls in held-out lines to estimate imputation accuracy. |
 | `export_imputed` | Save the final imputed genotype matrix and its marker map. |
 
-Set `workers` and `memory_gib` at the top of `Run_pipeline.R` to control preprocessing. For a shorter first run on a large panel, select fewer learners or turn off SHAP. SHAP explains the fitted model's predictions. Use the GWAS tables for statistical association results.
+Set `workers` and `memory_gib` at the top of `Run_pipeline.R` to control preprocessing and Random Forest SHAP. Random Forest SHAP distributes permutation pairs across workers within the CPU and estimated memory budget. The worker count is recorded in `explanation_timing.tsv`. SHAP explains the fitted model's predictions. Use the GWAS tables for statistical association results.
 
 Each selected GAPIT model appears in the combined GWAS tables and in the Manhattan and QQ figures. When you select more than three methods, the GWAS figures are split across `01_GWAS.png`, `01_GWAS_02.png` and subsequent pages. ECMLM uses the GAPIT manual's expanded CMLM compression search. CMLM, ECMLM and SUPER can take longer on large panels. [GAPIT manual](https://www.zzlab.net/GAPIT/gapit_help_document.pdf#page=39)
+
+The chromosome overview and SHAP overlap labels use Bonferroni hits from methods with genomic inflation below 2 for the trait being plotted.
 
 Enable CV and the ancestry comparison by adding these lines to your run YAML. Include `xgboost` among the GP learners and set `assessment_fraction` for the separate ancestry assessment split.
 
