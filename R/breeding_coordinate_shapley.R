@@ -64,7 +64,7 @@ breeding_exact_background_groups<-function(model,training,query,background,group
 
 breeding_coordinate_shapley<-function(model,training,query,background,groups,pairs=16L,seed=1L,
                                      checkpoint,tolerance=1e-8,maximum_working_gib=2,
-                                     maximum_pair_evidence_gib=.25,rf_resources=NULL){
+                                     maximum_pair_evidence_gib=.25,pair_resources=NULL){
  pair_gib<-8*nrow(query)*length(groups)*pairs*3/1024^3
  if(!is.finite(pair_gib)||pair_gib>maximum_pair_evidence_gib)stop("Retained permutation evidence exceeds the memory estimate limit.")
  if(model$learner%in%c("gblup_reml","elastic_net"))return(breeding_exact_background_groups(model,training,query,background,groups,tolerance))
@@ -75,7 +75,7 @@ breeding_coordinate_shapley<-function(model,training,query,background,groups,pai
   model$fit$call <- NULL
  }
  result<-breeding_group_shapley(model,training,query,background,groups,pairs,seed,checkpoint,tolerance,maximum_working_gib,
-   rf_resources=rf_resources)
+   pair_resources=pair_resources)
  draws<-lapply(seq_len(pairs),function(i){
   d<-breeding_read_group_pair(breeding_group_pair_path(checkpoint,i))
   if(!identical(dimnames(d$phi),dimnames(result$contributions))||any(!is.finite(d$phi))||

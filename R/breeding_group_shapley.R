@@ -25,7 +25,7 @@ breeding_group_path<-function(model,training,query,background,groups,permutation
    value<-as.numeric(model$fit$intercept+exp(-model$fit$gamma*pmax(context$distances,0)/model$fit$distance_scale)%*%model$fit$alpha)
   }else if(model$learner%in%c("gblup_reml","elastic_net"))value<-as.numeric(previous+(replacement-current[,columns,drop=FALSE])%*%context$linear$beta[columns]) else {
    current[,columns]<-replacement
-   value<-if(model$learner=="xgboost")as.numeric(stats::predict(context$booster,newdata=xgboost::xgb.DMatrix(current))) else breeding_predict_learner(model,current)
+   value<-if(model$learner=="xgboost")as.numeric(stats::predict(context$booster,newdata=xgboost::xgb.DMatrix(current,nthread=1L))) else breeding_predict_learner(model,current)
   }
   phi[,g]<-colMeans(matrix(value-previous,nrow=nb));current[,columns]<-replacement;previous<-value
  }
@@ -66,10 +66,22 @@ breeding_compute_group_pair <- function(pair, job, path_function = breeding_grou
   invisible(TRUE)
 }
 
-breeding_dispatch_rf_pairs <- function(pending, job, allocation) {
-  execute <- function(pair) breeding_compute_group_pair(pair, job, breeding_group_path)
-  if (allocation$workers == 1L) return(lapply(pending, execute))
-  if (.Platform$OS.type != "windows") {
+breeding_group_xgb_one_thread <- function(booster) {
+  xgboost::xgb.model.parameters(booster) <- list(nthread = 1L)
+  booster
+}
+
+breeding_dispatch_group_pairs <- function(pending, job, allocation, reference) {
+  if (allocation$workers == 1L) {
+    job$reference <- reference
+    if (identical(job$model$learner, "xgboost")) {
+      job$reference$booster <- breeding_group_xgb_one_thread(reference$booster)
+    }
+    return(lapply(pending, breeding_compute_group_pair, job = job, path_function = breeding_group_path))
+  }
+  # XGBoost workers initialize their own booster in a clean process.
+  if (identical(job$model$learner, "random_forest") && .Platform$OS.type != "windows") {
+    execute <- function(pair) breeding_compute_group_pair(pair, job, breeding_group_path)
     return(parallel::mclapply(pending, execute, mc.cores = allocation$workers,
       mc.preschedule = FALSE, mc.set.seed = FALSE, mc.allow.recursive = FALSE))
   }
@@ -77,19 +89,26 @@ breeding_dispatch_rf_pairs <- function(pending, job, allocation) {
   cluster <- gbs_parallel_cluster(allocation$workers, sources, file.path(job$checkpoint, "workers.log"))
   on.exit(parallel::stopCluster(cluster), add = TRUE)
   parallel::clusterExport(cluster, "job", envir = environment())
-  initialize_forest <- function() {
-    loadNamespace("ranger")
-    assign("breeding_predict_learner", breeding_predict_rf_matrix, envir = .GlobalEnv)
+  initialize_model <- function() {
+    if (identical(job$model$learner, "random_forest")) {
+      loadNamespace("ranger")
+      assign("breeding_predict_learner", breeding_predict_rf_matrix, envir = .GlobalEnv)
+    } else {
+      worker_job <- job
+      booster <- xgboost::xgb.load.raw(job$model$fit$serialized_booster)
+      worker_job$reference$booster <- breeding_group_xgb_one_thread(booster)
+      assign("job", worker_job, envir = .GlobalEnv)
+    }
     NULL
   }
   run_pair <- function(pair) breeding_compute_group_pair(pair, job)
-  environment(initialize_forest) <- environment(run_pair) <- globalenv()
-  parallel::clusterCall(cluster, initialize_forest)
+  environment(initialize_model) <- environment(run_pair) <- globalenv()
+  parallel::clusterCall(cluster, initialize_model)
   parallel::parLapplyLB(cluster, pending, run_pair, chunk.size = 1L)
 }
 
 breeding_group_shapley<-function(model,training,query,background,groups,pairs=8L,seed=1L,checkpoint,tolerance=1e-8,maximum_working_gib=2,
-                                  rf_resources=NULL){
+                                  pair_resources=NULL){
  if(pairs<2L||pairs!=as.integer(pairs)||!identical(rownames(training),model$training_ids)||!identical(colnames(training),model$marker_ids)||!identical(colnames(query),model$marker_ids)||!identical(colnames(background),model$marker_ids)||!all(rownames(background)%in%rownames(training))||anyDuplicated(rownames(background))||!identical(background,training[rownames(background),,drop=FALSE])||any(!is.finite(query))||anyDuplicated(unlist(groups))||!setequal(unlist(groups),seq_len(ncol(query))))stop("Invalid saved-model Shapley reference, query or partition.")
  estimate<-8*nrow(query)*nrow(background)*(ncol(query)*6+nrow(training)*4)/1024^3+8*nrow(query)*length(groups)*pairs/1024^3
  if(!is.finite(estimate)||estimate>maximum_working_gib)stop("Coalition working-memory estimate exceeds budget.")
@@ -99,9 +118,11 @@ breeding_group_shapley<-function(model,training,query,background,groups,pairs=8L
  path <- file.path(checkpoint, "request.rds")
  if (file.exists(path)) {
    saved <- readRDS(path)
-   # The original serial executor generated the same paired draws.
-   legacy_hash <- "c4a41c7f2bb79fa674f5e082fe2fc8644ea7561dfe5dfb30b3135defce23c771"
-   if (identical(saved$algorithm_hash, legacy_hash)) request$algorithm_hash <- legacy_hash
+   # Both earlier executors generated the same paired draws.
+   prior_hashes <- c("c4a41c7f2bb79fa674f5e082fe2fc8644ea7561dfe5dfb30b3135defce23c771",
+     "7f052395efda03b5faea53385ef7d51d5eb5b1d7d9278e90cd7d03384782b394")
+   if (is.character(saved$algorithm_hash) && length(saved$algorithm_hash) == 1L &&
+       saved$algorithm_hash %in% prior_hashes) request$algorithm_hash <- saved$algorithm_hash
    if (!identical(saved, request)) stop("Changed group-Shapley resume request.")
  } else gbs_parallel_atomic(request, path)
  pair_paths <- breeding_group_pair_path(checkpoint, seq_len(pairs))
@@ -115,22 +136,24 @@ breeding_group_shapley<-function(model,training,query,background,groups,pairs=8L
    target <- breeding_predict_learner(model, query)
    job <- list(model = model, training = training, query = query, background = background, groups = groups,
      permutations = permutations, tolerance = tolerance, reference = reference, target = target, checkpoint = checkpoint)
-   if (is.null(rf_resources)) {
+   if (is.null(pair_resources)) {
      completed <- lapply(pending, breeding_compute_group_pair, job = job, path_function = breeding_group_path)
    } else {
-     if (!identical(model$learner, "random_forest")) stop("Pair workers require a saved random forest.")
+     if (!model$learner %in% c("random_forest", "xgboost")) stop("Pair workers require a saved random forest or XGBoost model.")
      job$training <- NULL
      job$reference <- list(baseline = reference$baseline)
      gib <- 1024^3
-     forest_gib <- as.numeric(object.size(model)) / gib
-     shared_gib <- forest_gib + as.numeric(object.size(training) + object.size(query) + object.size(background) +
+     model_gib <- as.numeric(object.size(model)) / gib
+     shared_gib <- model_gib + as.numeric(object.size(training) + object.size(query) + object.size(background) +
        object.size(groups) + object.size(draws)) / gib
-     # Each ranger prediction may materialize its forest in C++ and Windows also copies the R model to each worker.
-     worker_gib <- estimate + .1 + forest_gib * if (.Platform$OS.type == "windows") 2 else 1
-     allocation <- gbs_parallel_budget(rf_resources, shared_gib, worker_gib, length(pending))
-     message("Random Forest SHAP: ", length(pending), "/", pairs, " permutation pairs pending, ",
+     # Budget for native model copies and an independent R session for XGBoost.
+     worker_gib <- estimate + if (model$learner == "xgboost") .25 + 4 * model_gib else
+       .1 + model_gib * if (.Platform$OS.type == "windows") 2 else 1
+     allocation <- gbs_parallel_budget(pair_resources, shared_gib, worker_gib, length(pending))
+     learner_name <- if (model$learner == "xgboost") "XGBoost" else "Random Forest"
+     message(learner_name, " SHAP: ", length(pending), "/", pairs, " permutation pairs pending, ",
        length(groups), " groups, ", allocation$workers, " workers.")
-     completed <- breeding_dispatch_rf_pairs(pending, job, allocation)
+     completed <- breeding_dispatch_group_pairs(pending, job, allocation, reference)
    }
    if (!all(vapply(completed, isTRUE, logical(1L)))) stop("A group-Shapley permutation pair failed. Check the worker output.")
    draws[pending] <- lapply(pair_paths[pending], breeding_read_group_pair)
@@ -148,7 +171,7 @@ breeding_group_shapley<-function(model,training,query,background,groups,pairs=8L
  summary<-data.frame(group_id=names(groups),n_markers=lengths(groups),mean_absolute_shapley=colMeans(abs(mean_phi)),mean_signed_shapley=colMeans(mean_phi),mean_local_MCSE=colMeans(mcse),split_half_first_mean_abs=colMeans(abs(first)),split_half_second_mean_abs=colMeans(abs(second)),is_other_regions=names(groups)=="OTHER_REGIONS")
  summary<-summary[order(-summary$mean_absolute_shapley,summary$group_id),]
  result <- list(contributions=mean_phi,MCSE=mcse,baseline=baseline,prediction=prediction,summary=summary,maximum_additivity_error=additivity,maximum_path_error=max(vapply(draws,`[[`,numeric(1L),"maximum_error")),paired_permutations=pairs,paths=2L*pairs,background_ids=rownames(background),query_ids=rownames(query),estimated_working_gib=estimate,method="permutation_sampled_group_Shapley_fixed_empirical_background",uncertainty_scope="Monte_Carlo_over_permutation_pairs_conditional_on_fixed_background_and_groups",refitted=FALSE)
- if (!is.null(rf_resources)) result$pair_workers <- if (is.null(allocation)) 0L else allocation$workers
+ if (!is.null(pair_resources)) result$pair_workers <- if (is.null(allocation)) 0L else allocation$workers
  result
 }
 breeding_plot_group_shapley<-function(result,display_groups,learner,output){

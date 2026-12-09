@@ -407,7 +407,7 @@ breeding_release_rf_explainer <- function() {
   backend <- environment(breeding_coordinate_shapley)
   scope <- new.env(parent = backend)
   scope$breeding_predict_learner <- breeding_predict_rf_matrix
-  for (name in c("breeding_group_path", "breeding_dispatch_rf_pairs",
+  for (name in c("breeding_group_path", "breeding_dispatch_group_pairs",
                  "breeding_group_shapley", "breeding_coordinate_shapley")) {
     fun <- get(name, envir = backend, inherits = TRUE)
     environment(fun) <- scope
@@ -488,7 +488,7 @@ breeding_explain_release_models <- function(model, query, markers = NULL, learne
     started <- proc.time()[["elapsed"]]
     result <- explain(model$models[[learner]], training, transformed$z,
       background, partition$groups, pairs, seed, file.path(directory, "pair_checkpoints"),
-      rf_resources = if (matrix_rf) resources)
+      pair_resources = if (matrix_rf || learner == "xgboost") resources)
     elapsed <- proc.time()[["elapsed"]] - started
     gbs_parallel_atomic(result, file.path(directory, "explanations.rds"))
     list(timing = data.frame(learner = learner, elapsed_seconds = elapsed,

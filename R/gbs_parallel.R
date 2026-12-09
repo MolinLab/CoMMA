@@ -42,17 +42,21 @@ gbs_parallel_task <- function(task, context, worker, directory, fingerprint) {
 }
 
 gbs_parallel_cluster <- function(workers, sources, logfile) {
-  executable <- Sys.getenv("GWAS_R_EXECUTABLE")
-  if (!nzchar(executable)) stop("Use the authorized project R launcher for Windows worker tests.")
-  cluster <- parallel::makePSOCKcluster(workers, rscript = executable, methods = FALSE,
-    rscript_args = c("--vanilla", "--slave", "-e", shQuote("parallel:::.workRSOCK()"), "--args"),
-    setup_timeout = 30, outfile = logfile)
+  startup <- list(rscript_args = "--vanilla")
+  if (.Platform$OS.type == "windows") {
+    executable <- Sys.getenv("GWAS_R_EXECUTABLE")
+    if (!nzchar(executable)) stop("Use the authorized project R launcher for Windows worker tests.")
+    startup <- list(rscript = executable,
+      rscript_args = c("--vanilla", "--slave", "-e", shQuote("parallel:::.workRSOCK()"), "--args"))
+  }
+  cluster <- do.call(parallel::makePSOCKcluster,
+    c(list(names = workers, methods = FALSE, setup_timeout = 30, outfile = logfile), startup))
   initialized <- FALSE
   on.exit(if (!initialized) parallel::stopCluster(cluster), add = TRUE)
   initialize_worker <- function(root, paths, libraries) {
     setwd(root)
     .libPaths(libraries)
-    Sys.setenv(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1")
+    Sys.setenv(OMP_NUM_THREADS = "1", OMP_THREAD_LIMIT = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1")
     data.table::setDTthreads(1L)
     for (path in paths) sys.source(path, envir = .GlobalEnv)
     NULL
