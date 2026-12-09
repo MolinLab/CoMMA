@@ -1,6 +1,6 @@
 breeding_plot_chromosomes <- function(markers, hits, windows, methods, learners, output,
                                       trait, prefix = "08_chromosome_overview", focus = character(), unit = "trait units",
-                                      shap_unit = "window", theme = c("dark", "white")) {
+                                      shap_unit = "window", theme = c("dark", "white"), gwas_inflation_limit = NULL) {
   theme <- match.arg(theme)
   empty <- data.frame(chromosome = character(), page = integer())
   if (!nrow(hits) && !nrow(windows)) return(list(files = character(), pages = empty))
@@ -10,7 +10,9 @@ breeding_plot_chromosomes <- function(markers, hits, windows, methods, learners,
   chr <- if (all(wheat)) chr[order(substr(chr, 2L, 2L), chr)] else chr[order(numeric_chr, chr)]
   show <- if (nrow(hits)) chr[chr %in% hits$chromosome] else chr[chr %in% windows$chromosome]
   show <- c(intersect(focus, show), setdiff(show, focus))
-  per_page <- if (length(methods) > 3L && length(c(methods, learners)) > 8L) 3L else 4L
+  n_tracks <- length(methods) + length(learners)
+  per_page <- if (n_tracks > 10L) 2L else if (n_tracks > 8L) 3L else 4L
+  track_label_rows <- if (n_tracks > 6L) 2L else 1L
   pages <- split(show, ceiling(seq_along(show) / per_page))
   if (!length(pages)) stop("No plotted signal matches the chromosome map.")
   keys <- c(methods, learners)
@@ -104,14 +106,15 @@ breeding_plot_chromosomes <- function(markers, hits, windows, methods, learners,
                                                    fill = ifelse(open, panel, directions[direction])), size = 2.55, stroke = .50) +
       ggplot2::geom_segment(data = shap, ggplot2::aes(x = lane, xend = lane, y = region_start / 1e6, yend = region_end / 1e6),
                             colour = mint, linewidth = 1.5, lineend = "round") +
-      ggplot2::geom_text(data = first, ggplot2::aes(x = (stem + edge) / 2, y = -.081 * max_mb, label = marker_id),
+      ggplot2::geom_text(data = first, ggplot2::aes(x = (stem + edge) / 2, y = -.098 * max_mb, label = marker_id),
                          colour = ink, size = 3.2, fontface = "bold") +
       ggplot2::geom_text(data = first, ggplot2::aes(x = (stem + edge) / 2, y = -.043 * max_mb, label = estimate, colour = direction), size = 2.9) +
       ggplot2::facet_wrap(~ chromosome, nrow = 1L, labeller = ggplot2::labeller(chromosome = titles)) +
       ggplot2::scale_colour_manual(values = directions, guide = "none") + ggplot2::scale_fill_identity() +
       ggplot2::scale_shape_manual(values = shapes, guide = "none") +
-      ggplot2::scale_x_continuous(breaks = unname(lanes), labels = unname(abbreviations[keys]), limits = c(stem, edge)) +
-      ggplot2::scale_y_reverse(breaks = ticks, limits = max_mb * c(1.03, -.12)) +
+      ggplot2::scale_x_continuous(breaks = unname(lanes), labels = unname(abbreviations[keys]), limits = c(stem, edge),
+                                 guide = ggplot2::guide_axis(n.dodge = track_label_rows)) +
+      ggplot2::scale_y_reverse(breaks = ticks, limits = max_mb * c(1.03, -.135)) +
       ggplot2::labs(x = NULL, y = "Position on chromosome (Mb)") + ggplot2::theme_minimal(base_size = 12) +
       ggplot2::theme(plot.background = ggplot2::element_rect(fill = bg, colour = NA),
         panel.background = ggplot2::element_rect(fill = panel, colour = NA), panel.grid.minor = ggplot2::element_blank(),
@@ -160,6 +163,7 @@ breeding_plot_chromosomes <- function(markers, hits, windows, methods, learners,
     note <- if (nrow(hits)) {
       "Open symbols have exploratory 95% intervals spanning zero. Grey indicates a zero or unavailable estimate. Capsules span tested SNPs."
     } else "Capsules span the markers used to fit the learners."
+    if (!is.null(gwas_inflation_limit)) note <- paste(note, sprintf("GWAS tracks require inflation below %g.", gwas_inflation_limit))
     label(note, .036, .019, muted, 8.7)
     file
   }

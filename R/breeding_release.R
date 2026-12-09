@@ -406,15 +406,9 @@ breeding_release_rf_explainer <- function() {
   # model and the functions bound to the completed studies intact.
   backend <- environment(breeding_coordinate_shapley)
   scope <- new.env(parent = backend)
-  scope$breeding_predict_learner <- function(model, z) {
-    if (!identical(colnames(z), model$marker_ids) || any(!is.finite(z))) {
-      stop("Saved forest marker schema differs.")
-    }
-    value <- as.numeric(stats::predict(model$fit, data = z, num.threads = 1L)$predictions)
-    if (length(value) != nrow(z) || any(!is.finite(value))) stop("Invalid saved forest predictions.")
-    value
-  }
-  for (name in c("breeding_group_path", "breeding_group_shapley", "breeding_coordinate_shapley")) {
+  scope$breeding_predict_learner <- breeding_predict_rf_matrix
+  for (name in c("breeding_group_path", "breeding_dispatch_rf_pairs",
+                 "breeding_group_shapley", "breeding_coordinate_shapley")) {
     fun <- get(name, envir = backend, inherits = TRUE)
     environment(fun) <- scope
     scope[[name]] <- fun
@@ -493,10 +487,12 @@ breeding_explain_release_models <- function(model, query, markers = NULL, learne
     explain <- if (matrix_rf) breeding_release_rf_explainer() else breeding_coordinate_shapley
     started <- proc.time()[["elapsed"]]
     result <- explain(model$models[[learner]], training, transformed$z,
-      background, partition$groups, pairs, seed, file.path(directory, "pair_checkpoints"))
+      background, partition$groups, pairs, seed, file.path(directory, "pair_checkpoints"),
+      rf_resources = if (matrix_rf) resources)
     elapsed <- proc.time()[["elapsed"]] - started
     gbs_parallel_atomic(result, file.path(directory, "explanations.rds"))
-    list(timing = data.frame(learner = learner, elapsed_seconds = elapsed),
+    list(timing = data.frame(learner = learner, elapsed_seconds = elapsed,
+      pair_workers = if (is.null(result$pair_workers)) 1L else result$pair_workers),
       importance = data.frame(learner = learner, result$summary),
       precision = data.frame(learner = learner, method = result$method,
         prediction_backend = if (matrix_rf) "ranger_matrix" else "saved_learner",

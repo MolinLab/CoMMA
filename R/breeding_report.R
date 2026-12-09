@@ -587,7 +587,8 @@ breeding_report_regions <- function(directory) {
   list(importance = x, receipt = receipt, markers = markers, directory = directory, membership = membership)
 }
 
-breeding_plot_regional <- function(x, hits, has_gwas, genome, output, trait, unit, membership = NULL) {
+breeding_plot_regional <- function(x, hits, has_gwas, genome, output, trait, unit, membership = NULL,
+                                   gwas_inflation_limit = NULL) {
   x$model <- factor(breeding_plot_learner(x$learner), levels = unique(breeding_plot_learner(x$learner)))
   x$position <- (genome$offset[x$chromosome] + (x$region_start + x$region_end) / 2) / 1e6
   x$band <- factor(match(x$chromosome, names(genome$offset)) %% 2L)
@@ -633,12 +634,15 @@ breeding_plot_regional <- function(x, hits, has_gwas, genome, output, trait, uni
     ggplot2::facet_grid(model ~ .) + ggplot2::scale_x_continuous(breaks = genome$center, labels = names(genome$offset)) +
     ggplot2::scale_y_continuous(limits = c(0, maximum + height * .28)) + breeding_plot_theme() +
     ggplot2::labs(x = "Chromosome", y = paste0("Mean absolute regional SHAP (", unit, ")"), fill = NULL, shape = NULL)
+  caption <- if (is_ld) "Labels show a significant member SNP or the group anchor. Group position is the midpoint of its marker span."
+    else "Up to two windows in each category are labelled per learner. SHAP importance ranks predictive contribution."
+  if (has_gwas) caption <- paste(caption, "A shared location is descriptive.")
+  if (!is.null(gwas_inflation_limit)) {
+    caption <- paste(caption, sprintf("GWAS overlap uses methods with genomic inflation below %g.", gwas_inflation_limit))
+  }
   file <- breeding_plot_save(output, "05_regional_importance", list(chart), 1L, 12.4, max(4.5, 2.35 + 1.25 * length(unique(x$learner))),
-    paste("Regional SHAP importance for", trait, "prediction"), if (is_ld) "LD-defined SHAP contributions" else "Coordinate-window SHAP contributions", if (is_ld)
-      "Labels show a significant member SNP or the group anchor. Group position is the midpoint of its marker span."
-    else if (has_gwas)
-      "Up to two windows in each category are labelled per learner. A shared position is descriptive. SHAP importance ranks predictive contribution."
-    else "Up to two top windows are labelled per learner. SHAP importance ranks predictive contribution.")
+    paste("Regional SHAP importance for", trait, "prediction"),
+    if (is_ld) "LD-defined SHAP contributions" else "Coordinate-window SHAP contributions", caption)
   data.table::fwrite(top[setdiff(names(top), c("model", "position", "band", "label"))], file.path(output, "top_SHAP_windows.tsv"), sep = "\t")
   list(file = file, top = top)
 }
@@ -881,13 +885,18 @@ breeding_plot_report <- function(output, trait_output = NULL, gwas_output = NULL
     data.table::fwrite(breeding_trait_parameters(trait_output, fit), tables$hyperparameters, sep = "\t")
   }
   hits <- data.frame(marker_id = character(), method = character(), chromosome = character(), position_bp = numeric(), p_value = numeric())
-  methods <- if (is.null(scans)) character() else unique(scans$method)
+  methods <- character()
+  inflation_limit <- NULL
   if (!is.null(scans)) {
     tables$gwas_by_marker <- file.path(output, "GWAS_by_marker.tsv")
     data.table::fwrite(breeding_gwas_by_marker(scans), tables$gwas_by_marker, sep = "\t", na = "NA")
     genome <- breeding_plot_genome(gwas_markers)
     files$GWAS <- breeding_plot_gwas(scans, association$summary, genome, output, trait)
-    hits <- scans[which(scans$significant_bonferroni), names(hits)]
+    inflation_limit <- 2
+    summary <- association$summary
+    eligible <- is.finite(summary$lambda_gc) & summary$lambda_gc < inflation_limit
+    methods <- intersect(unique(scans$method), summary$method[eligible])
+    hits <- scans[which(scans$significant_bonferroni & scans$method %in% methods), names(hits)]
   }
   if (!is.null(evidence)) {
     files$PCA <- breeding_plot_pca(evidence, output, trait)
@@ -916,15 +925,15 @@ breeding_plot_report <- function(output, trait_output = NULL, gwas_output = NULL
   }
   windows <- data.frame(group_id = character(), chromosome = character(), region_start = numeric(), region_end = numeric(), learner = character())
   if (!is.null(explanation)) {
-    regional <- breeding_plot_regional(explanation$importance, hits, !is.null(scans), breeding_plot_genome(maps), output, trait, unit,
-                                       explanation$membership)
+    regional <- breeding_plot_regional(explanation$importance, hits, length(methods) > 0L, breeding_plot_genome(maps), output, trait, unit,
+                                       explanation$membership, gwas_inflation_limit = inflation_limit)
     windows <- regional$top
     files$regional_importance <- regional$file
     files$local_explanation <- breeding_plot_local(explanation, observed, featured, output, trait, unit)
   }
   if (nrow(hits) || nrow(windows)) {
     overview <- breeding_plot_chromosomes(maps, hits, windows, methods, explanation$receipt$learners, output, trait, unit = unit,
-      shap_unit = if (is.null(explanation$membership)) "window" else "group")
+      shap_unit = if (is.null(explanation$membership)) "window" else "group", gwas_inflation_limit = inflation_limit)
     files$chromosome_overview <- overview$files
     data.table::fwrite(overview$pages, file.path(output, "chromosome_overview_pages.tsv"), sep = "\t")
     if (nrow(windows)) {
